@@ -7,6 +7,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.google.android.gms.common.moduleinstall.ModuleInstall
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -97,17 +99,30 @@ class Phone private constructor(private val context: Context) {
         }
     }
 
-    /** Сканер показывает сам Google, поэтому доступ к камере не нужен. */
+    /**
+     * Сканер показывает сам Google, поэтому доступ к камере не нужен. На новом
+     * телефоне сканера может ещё не быть, тогда этот вызов его скачивает.
+     */
     private fun scan(result: MethodChannel.Result) {
         val options = GmsBarcodeScannerOptions.Builder()
             .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
             .enableAutoZoom()
             .build()
-        GmsBarcodeScanning.getClient(activity ?: context, options)
-            .startScan()
-            .addOnSuccessListener { result.success(it.rawValue) }
-            .addOnCanceledListener { result.success(null) }
-            .addOnFailureListener { result.error("scan", it.message, null) }
+        val scanner = GmsBarcodeScanning.getClient(activity ?: context, options)
+        val fail = { error: Exception -> result.error("scan", error.message, null) }
+        ModuleInstall.getClient(context)
+            .installModules(ModuleInstallRequest.newBuilder().addApi(scanner).build())
+            .addOnSuccessListener { response ->
+                if (response.areModulesAlreadyInstalled()) {
+                    scanner.startScan()
+                        .addOnSuccessListener { result.success(it.rawValue) }
+                        .addOnCanceledListener { result.success(null) }
+                        .addOnFailureListener(fail)
+                } else {
+                    result.error("downloading", null, null)
+                }
+            }
+            .addOnFailureListener(fail)
     }
 
     companion object {

@@ -55,6 +55,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("com.google.android.gms:play-services-base:18.11.1")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }
 

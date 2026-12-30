@@ -53,10 +53,12 @@ class Phone {
   Future<String?> scan() async {
     try {
       return await _channel.invokeMethod('scan');
-    } on PlatformException {
-      throw const SyncException(
-        'Сканер не открылся. При первом запуске Android его докачивает: '
-        'попробуй через минуту или введи код вручную.',
+    } on PlatformException catch (error) {
+      throw SyncException(
+        error.code == 'downloading'
+            ? 'Android скачивает сканер, это нужно один раз. Попробуй через '
+                  'минуту или введи код вручную.'
+            : 'Сканер не открылся. Введи код вручную.',
       );
     }
   }

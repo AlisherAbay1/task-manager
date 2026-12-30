@@ -20,13 +20,13 @@ import threading
 import time
 import traceback
 import urllib.parse
-import uuid
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 APP = "com.skilltimer.skill_timer"
 PORT = 8791
+OTHER_ENTRY = "00000000-0000-4000-8000-000000000001"
 apk, out = sys.argv[1], Path(sys.argv[2])
 out.mkdir(parents=True, exist_ok=True)
 
@@ -105,16 +105,16 @@ def shot(name):
 
 
 def screen():
-    """Всё, что сейчас на экране: пары (текст, середина)."""
-    text = adb("exec-out", "uiautomator", "dump", "/dev/tty", check=False)
-    end = text.rfind("</hierarchy>")
+    """Всё, что сейчас на экране, с клавиатурой и шторкой: (текст, середина)."""
+    text = adb("exec-out", "uiautomator", "dump", "--windows", "/dev/tty", check=False)
+    end = text.rfind("</displays>")
     if end < 0:
         return []
-    root = ET.fromstring(text[text.index("<?xml") : end + len("</hierarchy>")])
+    root = ET.fromstring(text[text.index("<?xml") : end + len("</displays>")])
     found = []
     for node in root.iter("node"):
         label = " ".join(filter(None, [node.get("text"), node.get("content-desc")]))
-        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+        x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", node.get("bounds")))
         if label and x2 > x1 and y2 > y1:
             found.append((label, ((x1 + x2) // 2, (y1 + y2) // 2)))
     return found
@@ -141,6 +141,33 @@ def tap(text, seconds=40):
     time.sleep(1)
 
 
+def keyboard_shown():
+    return "mInputShown=true" in shell("dumpsys input_method")
+
+
+def type_keys(word):
+    """Набирает слово на экранной клавиатуре, как человек."""
+
+    def keys():
+        # В верхнем регистре клавиша может быть подписана «Capital M».
+        found = {label.lower().removeprefix("capital "): at for label, at in screen()}
+        return found if set(word) <= set(found) else None
+
+    at = wait("клавиши", keys)
+    for letter in word:
+        tap_at(at[letter])
+        time.sleep(0.3)
+    time.sleep(1)
+
+
+def paste(text):
+    """Вводит длинный текст целиком, когда клавиатура уже открылась."""
+    wait("клавиатура", keyboard_shown)
+    time.sleep(2)
+    shell(f"input text '{text}'")
+    time.sleep(1)
+
+
 def open_app():
     shell(f"monkey -p {APP} -c android.intent.category.LAUNCHER 1")
     time.sleep(3)
@@ -154,6 +181,18 @@ def home():
 def shade(opened=True):
     shell("cmd statusbar " + ("expand-notifications" if opened else "collapse"))
     time.sleep(2)
+
+
+# uiautomator читает только неподвижный экран, а пока таймер идёт, секунды
+# меняются. Поэтому эти кнопки нажимаются по месту: Pixel 7, Android 16.
+# Промах видно сразу: дальше проверяется, что нажатие сработало.
+SHADE_FIRST = (230, 1045)
+SHADE_FINISH = (450, 1045)
+APP_FINISH = (592, 976)
+
+
+def tap_at(at):
+    shell("input tap {} {}".format(*at))
 
 
 def pid():
@@ -190,10 +229,10 @@ def snapshots():
 
 
 def entries():
-    """Занятия, которые телефон отправил."""
+    """Занятия, сделанные на телефоне и отправленные."""
     for name, data in snapshots().items():
         if name != "device-other.json.gz":
-            return [e for e in data["entries"] if not e["deleted"]]
+            return [e for e in data["entries"] if e["id"] != OTHER_ENTRY]
     return []
 
 
@@ -216,83 +255,98 @@ def step(title):
 
 def scenario():
     step("первый запуск")
+    # Полдень, чтобы занятия проверки не попали на границу дня.
+    offset = 12 - int(shell("date -u +%H"))
+    shell("settings put global auto_time_zone 0")
+    shell(f"cmd alarm set-timezone Etc/GMT{-offset:+d}")
+    assert shell("date +%H").strip() == "12", shell("date")
     adb("install", "-r", apk)
     open_app()
     see("Чем хочешь заниматься?")
     shot("01-first-start")
 
-    step("навык и таймер")
+    step("навык с экранной клавиатуры")
     tap("Создать навык")
-    shell("input text Music")
-    time.sleep(1)
+    type_keys("music")
+    shot("02-keyboard")
     tap("Создать")
-    tap("Начать: Music")
-    started = phone_time()
-    tap("Allow")
-    time.sleep(2)
-    shot("02-running")
-    note = wait("уведомление", notification)
-    assert "Music" in note and "showChronometer=Boolean (true)" in note, note
-    assert note.count("Завершить") and note.count("Пауза"), note
+    see("Начать: Music")
 
-    step("кнопки в шторке")
-    home()
-    shade()
-    see("Завершить")
-    shot("03-shade")
-    tap("Пауза")
-    see("Продолжить")
-    wait("пауза", lambda: "Пауза, прошло" in notification())
-    shot("04-shade-paused")
-    paused = phone_time()
-    time.sleep(5)
-    tap("Продолжить")
-    wait("таймер идёт", lambda: "showChronometer=Boolean (true)" in notification())
-    resumed = phone_time()
-    shade(False)
+    step("сканер")
+    tap("Синхронизация: не подключена")
+    shot("03-join")
+    # Сам сканер доставляет Play Маркет, которого в этом эмуляторе нет. Но
+    # заказать его программа должна.
+    tap("Отсканировать код")
+    see("Android скачивает сканер")
 
     step("подключение кодом")
-    open_app()
-    tap("Синхронизация: не подключена")
-    shot("05-join")
     tap("Ввести код вручную")
-    shell("input text 'skills1|client|secret|refresh-value'")
-    time.sleep(1)
+    paste("skills1|client|secret|refresh-value")
+    shot("05-code")
     tap("Подключить")
     see("Всё сохранено на Диске")
     shot("06-connected")
-    first = wait("первое занятие на Диске", entries)
-    assert len(first) == 1, first
-    assert abs(seconds_of(first[0]) - (paused - started)) < 15, (first, started, paused)
+    data = wait("навык на Диске", lambda: list(snapshots().values()))[0]
+    assert [skill["name"] for skill in data["skills"]] == ["Music"], data
 
     step("занятие с другого устройства")
-    name, data = next(iter(snapshots().items()))
-    other = copy.deepcopy(data)
-    entry = copy.deepcopy(first[0])
-    entry["id"] = str(uuid.uuid4())
-    entry["end_at"] = first[0]["start_at"] - 1000
-    entry["start_at"] = entry["end_at"] - 47 * 60000
-    other["entries"] = [entry]
+    end = int(phone_time() * 1000) - 60000
+    entry = {
+        "id": OTHER_ENTRY,
+        "skill_id": data["skills"][0]["id"],
+        "start_at": end - 47 * 60000,
+        "end_at": end,
+        "shared_with": "",
+        "manual": 0,
+        "updated_at": end,
+        "deleted": 0,
+    }
     FakeGoogle.files["other"] = [
         "device-other.json.gz",
-        gzip.compress(json.dumps(other).encode()),
+        gzip.compress(json.dumps({**data, "entries": [entry]}).encode()),
     ]
     tap("Синхронизировать")
     time.sleep(3)
+    shot("07-synced")
     shell("input keyevent BACK")
     see("47 мин")
     shot("07-other-device")
 
-    step("программу выгрузили, а таймер идёт")
+    step("таймер и уведомление")
+    tap("Начать: Music")
+    started = phone_time()
+    tap("Allow")
+    time.sleep(2)
+    shot("08-running")
+    note = wait("уведомление", notification)
+    assert "Music" in note and "showChronometer=Boolean (true)" in note, note
+    assert "Завершить" in note and "Пауза" in note, note
+
+    step("пауза и продолжение из шторки")
     home()
+    shade()
+    shot("09-shade")
+    tap_at(SHADE_FIRST)
+    paused = phone_time()
+    wait("пауза", lambda: "Пауза, прошло" in notification())
+    shot("10-shade-paused")
+    first = wait("занятие до паузы на Диске", entries)
+    assert len(first) == 1, first
+    assert abs(seconds_of(first[0]) - (paused - started)) < 5, (first, started, paused)
+    tap_at(SHADE_FIRST)
+    resumed = phone_time()
+    wait("таймер идёт", lambda: "showChronometer=Boolean (true)" in notification())
+    shade(False)
+
+    step("программу выгрузили, а таймер идёт")
     kill()
     time.sleep(5)
     assert notification(), "уведомление пропало вместе с программой"
     shade()
-    shot("08-shade-killed")
-    x, y = see("Завершить")
+    shot("11-shade-killed")
     assert not pid(), "программа не должна работать"
-    shell(f"input tap {x} {y}")
+    tap_at(SHADE_FINISH)
     stopped = phone_time()
     wait("уведомление убрано", lambda: not notification())
     second = wait(
@@ -310,20 +364,21 @@ def scenario():
     step("экран после пробуждения без экрана")
     open_app()
     see("Начать: Music")
-    shot("09-after-wake")
+    shot("12-after-wake")
 
     step("занятие без сети")
     shell("svc wifi disable; svc data disable")
     time.sleep(3)
+    known = len(entries())
     tap("Начать: Music")
     time.sleep(4)
-    tap("Завершить")
+    tap_at(APP_FINISH)
     offline = phone_time()
     see("ждёт отправки", 60)
-    shot("10-offline")
+    shot("13-offline")
     home()
     kill()
-    known = len(entries())
+    assert len(entries()) == known
     shell("svc wifi enable; svc data enable")
     back = time.time()
     try:
@@ -347,14 +402,14 @@ def scenario():
     shell("cmd uimode night yes")
     open_app()
     see("Начать: Music")
-    shot("11-dark")
+    shot("14-dark")
     shell("cmd uimode night no; settings put system font_scale 1.3")
     time.sleep(3)
-    shot("12-big-font")
+    shot("15-big-font")
     shell("settings put system accelerometer_rotation 0")
     shell("settings put system user_rotation 1; settings put system font_scale 1.0")
     time.sleep(3)
-    shot("13-landscape")
+    shot("16-landscape")
 
 
 def main():
@@ -368,15 +423,17 @@ def main():
         failed = True
         traceback.print_exc(file=sys.stdout)
         shot("99-failed")
+        print("на экране:", [label for label, _ in screen()])
     log = adb("logcat", "-d", check=False)
     (out / "logcat.txt").write_text(log, encoding="utf-8")
     crashes = [
         line
         for line in log.splitlines()
-        if re.search(r"FATAL EXCEPTION|E flutter\s*:|ANR in " + APP, line)
+        if re.search(r"FATAL EXCEPTION|Could not instantiate|E flutter\s*:|ANR in " + APP, line)
     ]
     print("\n".join(["ошибки в журнале:", *crashes[:20]]) if crashes else "журнал чистый")
     sys.exit(failed or bool(crashes))
 
 
-main()
+if __name__ == "__main__":
+    main()

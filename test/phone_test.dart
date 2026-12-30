@@ -33,7 +33,7 @@ class FakeAndroid {
   List<String> taps = [];
   String? secret;
   String? scanned;
-  bool scannerBroken = false;
+  String? scannerError;
   bool syncRequested = false;
 
   Future<Object?> _answer(MethodCall call) async {
@@ -54,7 +54,7 @@ class FakeAndroid {
       case 'writeSecret':
         secret = call.arguments as String;
       case 'scan':
-        if (scannerBroken) throw PlatformException(code: 'scan');
+        if (scannerError case final code?) throw PlatformException(code: code);
         return scanned;
     }
     return null;
@@ -290,9 +290,13 @@ void main() {
       await sync.connect();
       expect(sync.isConnected, isFalse);
 
-      android.scannerBroken = true;
+      android.scannerError = 'scan';
       await sync.connect();
       expect(sync.error!.message, contains('Сканер не открылся'));
+
+      android.scannerError = 'downloading';
+      await sync.connect();
+      expect(sync.error!.message, contains('скачивает сканер'));
     });
 
     test('код переживает переносы строк, но не потерю частей', () {

@@ -46,12 +46,16 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           image='system-images;android-36;google_apis;x86_64'
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          export PATH="$PATH:$ANDROID_HOME/platform-tools"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           yes | "$tools/sdkmanager" emulator "$image" > /dev/null
           echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_7
           "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim \
             -no-snapshot -gpu swiftshader_indirect -memory 4096 > emulator.log 2>&1 &
-          timeout 600 adb wait-for-device shell \
-            'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+          timeout 600 sh -c \
+            'until adb shell getprop sys.boot_completed 2>&1 | grep -qx 1; do sleep 2; done'
           adb shell 'settings put global window_animation_scale 0;
             settings put global transition_animation_scale 0;
             settings put global animator_duration_scale 0'

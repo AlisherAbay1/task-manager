@@ -151,6 +151,7 @@ class _SkillDialogState extends State<_SkillDialog> {
               TextField(
                 controller: _name,
                 autofocus: true,
+                textCapitalization: TextCapitalization.sentences,
                 maxLength: 40,
                 decoration: InputDecoration(
                   labelText: 'Название',

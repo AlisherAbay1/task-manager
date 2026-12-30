@@ -54,7 +54,8 @@ class SyncButton extends StatelessWidget {
           isLabelVisible: waiting,
           backgroundColor: p.ink,
           textColor: p.surface,
-          label: Text(unsent > 99 ? '99+' : '$unsent'),
+          // Число уже есть в подсказке, а вместе с ним её не читают вслух.
+          label: ExcludeSemantics(child: Text(unsent > 99 ? '99+' : '$unsent')),
           child: Icon(icon, color: _needsAttention(sync) ? p.danger : p.muted),
         ),
         onPressed: () => showDialog<void>(
