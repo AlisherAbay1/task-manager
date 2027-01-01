@@ -425,7 +425,7 @@ def scenario():
 def annotate(text):
     """Пишет в сводку запуска на GitHub: её, в отличие от журнала, видно без
     входа."""
-    print("::error::" + text[:3000].replace("%", "%25").replace("\n", "%0A"))
+    print("::warning::" + text[:3000].replace("%", "%25").replace("\n", "%0A"))
 
 
 def main():
@@ -438,11 +438,10 @@ def main():
     except Exception:
         failed = True
         traceback.print_exc(file=sys.stdout)
+        annotate(f"{step_count}. {step_title}\n{traceback.format_exc()[-2000:]}")
+        # Если упал сам эмулятор, ни снимка, ни надписей уже не будет.
         shot("99-failed")
-        annotate(
-            f"{step_count}. {step_title}\n{traceback.format_exc()[-1500:]}\n"
-            f"на экране: {[label for label, _ in screen()]}"
-        )
+        annotate(f"на экране: {[label for label, _ in screen()]}")
     log = adb("logcat", "-d", check=False)
     (out / "logcat.txt").write_text(log, encoding="utf-8")
     crashes = [
