@@ -245,11 +245,13 @@ def phone_time():
 
 
 step_count = 0
+step_title = ""
 
 
 def step(title):
-    global step_count
+    global step_count, step_title
     step_count += 1
+    step_title = title
     print(f"[{time.strftime('%H:%M:%S')}] {step_count}. {title}", flush=True)
 
 
@@ -412,6 +414,12 @@ def scenario():
     shot("16-landscape")
 
 
+def annotate(text):
+    """Пишет в сводку запуска на GitHub: её, в отличие от журнала, видно без
+    входа."""
+    print("::error::" + text[:3000].replace("%", "%25").replace("\n", "%0A"))
+
+
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", PORT), FakeGoogle)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -423,7 +431,10 @@ def main():
         failed = True
         traceback.print_exc(file=sys.stdout)
         shot("99-failed")
-        print("на экране:", [label for label, _ in screen()])
+        annotate(
+            f"{step_count}. {step_title}\n{traceback.format_exc()[-1500:]}\n"
+            f"на экране: {[label for label, _ in screen()]}"
+        )
     log = adb("logcat", "-d", check=False)
     (out / "logcat.txt").write_text(log, encoding="utf-8")
     crashes = [
@@ -431,7 +442,10 @@ def main():
         for line in log.splitlines()
         if re.search(r"FATAL EXCEPTION|Could not instantiate|E flutter\s*:|ANR in " + APP, line)
     ]
-    print("\n".join(["ошибки в журнале:", *crashes[:20]]) if crashes else "журнал чистый")
+    if crashes:
+        annotate("\n".join(["ошибки в журнале:", *crashes[:20]]))
+    else:
+        print("журнал чистый")
     sys.exit(failed or bool(crashes))
 
 
