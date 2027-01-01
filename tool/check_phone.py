@@ -269,7 +269,7 @@ def scenario():
     offset = 12 - int(shell("date -u +%H"))
     shell("settings put global auto_time_zone 0")
     shell(f"cmd alarm set-timezone Etc/GMT{-offset:+d}")
-    assert shell("date +%H").strip() == "12", shell("date")
+    wait("полдень на телефоне", lambda: shell("date +%H").strip() == "12")
     adb("install", "-r", apk)
     open_app()
     see("Чем хочешь заниматься?")
