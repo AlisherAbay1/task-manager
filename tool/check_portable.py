@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from ctypes import wintypes
 from pathlib import Path
 
@@ -83,7 +84,27 @@ def wait(what, condition, seconds=20):
             print(f'  {what}: {time.monotonic() - start:.1f} с')
             return result
         time.sleep(0.05)
-    sys.exit(f'Не дождался: {what}')
+    raise AssertionError(f'не дождался: {what}')
+
+
+def on_screen():
+    """Заголовки и надписи всех видимых окон, чтобы понять, что помешало."""
+    found = []
+
+    def text(window):
+        buffer = ctypes.create_unicode_buffer(300)
+        user32.GetWindowTextW(window, buffer, 300)
+        return buffer.value
+
+    def visit(window, _):
+        if user32.IsWindowVisible(window) and text(window):
+            found.append(text(window))
+            user32.EnumChildWindows(window, EnumProc(
+                lambda child, _: found.append('  ' + text(child)) or True), 0)
+        return True
+
+    user32.EnumWindows(EnumProc(visit), 0)
+    return [line for line in found if line.strip()]
 
 
 def shown():
@@ -108,7 +129,7 @@ def main():
         data = Path(temp, 'база с пробелом')
 
         def start():
-            return subprocess.call([exe, f'--data-dir={data}'], timeout=60)
+            return subprocess.call([exe, f'--data-dir={data}'], timeout=30)
 
         print('Первый запуск')
         close_all()
@@ -161,11 +182,11 @@ def main():
             # Без отдельной базы: только там, где нет настоящих данных.
             print('Второй запуск открывает спрятанное окно')
             close_all()
-            subprocess.check_call([exe], timeout=60)
+            subprocess.check_call([exe], timeout=30)
             window = wait('окно открылось', shown)
             user32.PostMessageW(window, WM_CLOSE, 0, 0)
             wait('окно спрятано', lambda: not user32.IsWindowVisible(window))
-            subprocess.check_call([exe], timeout=60)
+            subprocess.check_call([exe], timeout=30)
             wait('окно вернулось', lambda: user32.IsWindowVisible(window))
             assert len(windows()) == 1
         close_all()
@@ -173,4 +194,11 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception:
+        report = (f'{traceback.format_exc()[-1800:]}\nокна: {windows()}\n'
+                  f'на экране: {on_screen()[:30]}')
+        # Так причину видно в сводке запуска на GitHub, без входа.
+        print('::error::' + report.replace('%', '%25').replace('\n', '%0A'))
+        sys.exit(1)

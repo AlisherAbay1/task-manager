@@ -87,7 +87,7 @@ jobs:
           /c/flutter/bin/flutter --disable-analytics
       - run: python tool/build_portable.py
       - name: Check on the desktop
-        run: python -u tool/check_portable.py build/SkillTimer-*.exe
+        run: for i in 1 2 3 4 5; do python -u tool/check_portable.py build/SkillTimer-*.exe || exit 1; done
       - uses: actions/upload-artifact@v7
         with:
           name: windows
