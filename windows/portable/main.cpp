@@ -184,9 +184,10 @@ void AskToQuit(const std::wstring& path) {
 }
 
 void WriteTo(const std::wstring& path, const void* data, size_t size) {
-  // A file that has just been created may be held by an antivirus for a moment.
+  // Windows releases the files of a closed program with a delay, and an
+  // antivirus may hold them for a moment too.
   HANDLE handle = INVALID_HANDLE_VALUE;
-  for (int attempt = 0; attempt < 20; ++attempt) {
+  for (int attempt = 0; attempt < 100; ++attempt) {
     handle = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr,
                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (handle != INVALID_HANDLE_VALUE) break;

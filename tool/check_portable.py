@@ -111,6 +111,15 @@ def shown():
     return next((w for w in windows() if user32.IsWindowVisible(w)), None)
 
 
+def remove(file):
+    """Windows отпускает файлы не сразу после закрытия программы."""
+    try:
+        file.unlink()
+        return True
+    except PermissionError:
+        return False
+
+
 def close_all():
     running = windows()
     for window in running:
@@ -167,7 +176,7 @@ def main():
 
         print('Пропавший файл возвращается')
         close_all()
-        (FOLDER / 'flutter_windows.dll').unlink()
+        wait('файл удалён', lambda: remove(FOLDER / 'flutter_windows.dll'))
         assert start() == 0
         window = wait('окно открылось', shown)
 

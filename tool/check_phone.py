@@ -154,10 +154,18 @@ def type_keys(word):
         return found if set(word) <= set(found) else None
 
     at = wait("клавиши", keys)
-    for letter in word:
-        tap_at(at[letter])
-        time.sleep(0.3)
-    time.sleep(1)
+    for _ in range(3):
+        for letter in word:
+            tap_at(at[letter])
+            time.sleep(0.3)
+        time.sleep(1)
+        if any(word in label.lower() for label, _ in screen()):
+            return
+        # Когда эмулятор тормозит, нажатие становится долгим и вместо буквы
+        # даёт цифру с той же клавиши.
+        shell("input keyevent MOVE_END" + " DEL" * len(word))
+        time.sleep(1)
+    raise AssertionError(f"не набралось: {word}")
 
 
 def paste(text):
