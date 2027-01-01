@@ -8,6 +8,7 @@ import 'join_dialogs.dart';
 import 'theme.dart';
 
 final _keyPage = Uri.https('console.cloud.google.com', '/auth/overview/personal');
+final _keyListPage = Uri.https('console.cloud.google.com', '/auth/clients');
 final _drivePage = Uri.https(
   'console.cloud.google.com',
   '/apis/library/drive.googleapis.com',
@@ -87,8 +88,19 @@ class _SyncDialog extends StatelessWidget {
       return AlertDialog(
         title: const Text('Синхронизация'),
         content: SizedBox(
-          width: 440,
-          child: SingleChildScrollView(child: content),
+          width: 480,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Flexible(child: SingleChildScrollView(child: content)),
+              // Под прокруткой: инструкция длинная, и ошибка в ней потерялась
+              // бы.
+              if (sync.error case final error?
+                  when !sync.isConnected && sync.state == SyncState.off)
+                _ErrorText(error.message),
+            ],
+          ),
         ),
         actionsOverflowButtonSpacing: 8,
         actions: actions,
@@ -115,28 +127,47 @@ class _SyncDialog extends StatelessWidget {
           'Данные будут храниться на твоём Google Диске, в скрытой папке '
           'программы. Остальные файлы на Диске ей не видны.',
         ),
+        const SizedBox(height: 8),
+        const Text(
+          'Настроить нужно один раз. Это бесплатно: предложение Start free '
+          'можно закрыть, карта не нужна.',
+        ),
         const SizedBox(height: 20),
         _Step(
           number: 1,
-          text:
-              'Создай ключ: выбери тип Desktop app и в конце нажми '
-              'Download JSON.',
+          text: 'Создай ключ',
+          details: const [
+            'Если в браузере несколько аккаунтов Google, справа вверху выбери '
+                'тот, на чьём Диске хранить данные.',
+            'Проект подойдёт любой. Если своего нет, Google создаст его сам.',
+            'В поле Application type выбери Desktop app.',
+            'Отметь согласие с условиями и нажми Continue.',
+            'Откроется окно OAuth client created. Нажми в нём Download JSON и '
+                'только потом закрывай: второй раз этот файл не скачать.',
+          ],
           action: 'Открыть страницу ключа',
           onPressed: () => openPage(_keyPage),
         ),
         _Step(
           number: 2,
-          text: 'Включи Google Drive API в том же проекте, кнопка Enable.',
+          text: 'Включи доступ к Диску',
+          details: const [
+            'Проверь, что вверху выбран тот же проект, что и в первом шаге.',
+            'Нажми Enable. Если вместо неё кнопка Manage, всё уже включено.',
+          ],
           action: 'Открыть страницу Drive API',
           onPressed: () => openPage(_drivePage),
         ),
         const _Step(
           number: 3,
-          text:
-              'Нажми «Подключить». Скачанный ключ найдётся в «Загрузках» '
-              'сам, останется войти в Google.',
+          text: 'Войди в Google',
+          details: [
+            'Нажми «Подключить» здесь внизу. Ключ найдётся в «Загрузках» сам.',
+            'В браузере выбери тот же аккаунт, что и в первом шаге, и разреши '
+                'доступ.',
+          ],
         ),
-        if (sync.error case final error?) _ErrorText(error.message),
+        _Troubles(openKeyList: () => openPage(_keyListPage)),
       ],
     ),
     [
@@ -165,7 +196,6 @@ class _SyncDialog extends StatelessWidget {
               'Google там ещё не подключён, начни с него.',
         ),
         const _Step(number: 2, text: 'Отсканируй код с экрана компьютера.'),
-        if (sync.error case final error?) _ErrorText(error.message),
       ],
     ),
     [
@@ -285,12 +315,16 @@ class _Step extends StatelessWidget {
   const _Step({
     required this.number,
     required this.text,
+    this.details = const [],
     this.action,
     this.onPressed,
   });
 
   final int number;
   final String text;
+
+  /// Что именно нажимать, по порядку.
+  final List<String> details;
   final String? action;
   final VoidCallback? onPressed;
 
@@ -298,7 +332,7 @@ class _Step extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.only(bottom: 16),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -313,15 +347,21 @@ class _Step extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(text),
+                Text(
+                  text,
+                  style: details.isEmpty
+                      ? null
+                      : const TextStyle(fontWeight: FontWeight.w600),
+                ),
                 if (action case final label?)
                   Padding(
-                    padding: const EdgeInsets.only(top: 8),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
                     child: OutlinedButton(
                       onPressed: onPressed,
                       child: Text(label),
                     ),
                   ),
+                for (final detail in details) _Bullet(detail),
               ],
             ),
           ),
@@ -329,6 +369,92 @@ class _Step extends StatelessWidget {
       ),
     );
   }
+}
+
+class _Bullet extends StatelessWidget {
+  const _Bullet(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ExcludeSemantics(
+          child: SizedBox(
+            width: 16,
+            child: Text('•', style: TextStyle(color: context.palette.muted)),
+          ),
+        ),
+        Expanded(child: Text(text)),
+      ],
+    ),
+  );
+}
+
+/// Ответы на то, обо что спотыкаются при подключении.
+class _Troubles extends StatelessWidget {
+  const _Troubles({required this.openKeyList});
+
+  final VoidCallback openKeyList;
+
+  @override
+  Widget build(BuildContext context) => ExpansionTile(
+    title: const Text('Если что-то не получилось'),
+    tilePadding: EdgeInsets.zero,
+    childrenPadding: const EdgeInsets.only(bottom: 8),
+    shape: const Border(),
+    collapsedShape: const Border(),
+    expandedCrossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      const _Trouble(
+        'Открылась главная страница Google Cloud',
+        'Вернись сюда и нажми «Открыть страницу ключа» ещё раз.',
+      ),
+      const _Trouble(
+        'Файл не скачался или окно уже закрыто',
+        'Создай новый ключ в списке ключей: Create client, тип Desktop app, '
+            'Create, потом Download JSON. Старый ключ можно удалить.',
+      ),
+      OutlinedButton(
+        onPressed: openKeyList,
+        child: const Text('Открыть список ключей'),
+      ),
+      const SizedBox(height: 12),
+      const _Trouble(
+        'Программа не находит ключ',
+        'Файл должен лежать в «Загрузках» и называться '
+            'client_secret_….json. Если браузер сохранил его в другое место, '
+            'перенеси.',
+      ),
+      const _Trouble(
+        'Google пишет client_user_mismatch',
+        'Ключ работает только с тем аккаунтом, в котором создан. Нажми '
+            '«Подключить» ещё раз и выбери его.',
+      ),
+    ],
+  );
+}
+
+class _Trouble extends StatelessWidget {
+  const _Trouble(this.problem, this.answer);
+
+  final String problem;
+  final String answer;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(problem, style: const TextStyle(fontWeight: FontWeight.w600)),
+        Text(answer),
+      ],
+    ),
+  );
 }
 
 class _ErrorText extends StatelessWidget {

@@ -24,9 +24,8 @@ bool ActivateRunningInstance() {
   HWND existing =
       ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", kWindowTitle);
   if (existing != nullptr) {
-    if (::IsIconic(existing)) {
-      ::ShowWindow(existing, SW_RESTORE);
-    }
+    // The window may be minimised or closed to the icon next to the clock.
+    ::ShowWindow(existing, ::IsIconic(existing) ? SW_RESTORE : SW_SHOW);
     ::SetForegroundWindow(existing);
   }
   return true;

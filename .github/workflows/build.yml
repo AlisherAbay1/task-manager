@@ -1,9 +1,10 @@
-name: Android
+name: Build
 
-# Каждая отправка проверяется, а тег вида v0.4.0 ещё и выкладывает APK в Releases.
+# Каждая отправка проверяется, а тег вида v0.5.0 ещё и выкладывает в Releases
+# exe для Windows и APK для Android.
 on:
   push:
-    branches: [main, android]
+    branches: [main, dev]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -69,9 +70,32 @@ jobs:
             report
             emulator.log
 
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Flutter
+        run: |
+          git clone -q --depth 1 -b "$FLUTTER" https://github.com/flutter/flutter.git /c/flutter
+          echo 'C:\flutter\bin' >> "$GITHUB_PATH"
+          /c/flutter/bin/flutter --disable-analytics
+      - run: python tool/build_portable.py
+      - name: Check on the desktop
+        run: python -u tool/check_portable.py build/SkillTimer-*.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: build/SkillTimer-*.exe
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, phone]
+    needs: [test, phone, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -79,6 +103,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - *flutter
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
       - name: Build and publish
         env:
           ANDROID_KEY: ${{ secrets.ANDROID_KEY }}
@@ -90,4 +117,5 @@ jobs:
           flutter build apk --release --target-platform android-arm64
           apk="SkillTimer-${GITHUB_REF_NAME#v}.apk"
           mv build/app/outputs/flutter-apk/app-release.apk "$apk"
-          gh release create "$GITHUB_REF_NAME" "$apk" --title "Навыки ${GITHUB_REF_NAME#v}" --notes ''
+          exe="SkillTimer-${GITHUB_REF_NAME#v}.exe"
+          gh release create "$GITHUB_REF_NAME" "$exe" "$apk" --title "Навыки ${GITHUB_REF_NAME#v}" --notes ''

@@ -4,6 +4,16 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
+namespace {
+
+// Sent by the one-file edition (see ../portable) before it updates the files.
+UINT QuitMessage() {
+  static const UINT message = ::RegisterWindowMessageW(L"SkillTimerQuit");
+  return message;
+}
+
+}  // namespace
+
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
@@ -36,10 +46,13 @@ bool FlutterWindow::OnCreate() {
   // window is shown. It is a no-op if the first frame hasn't completed yet.
   flutter_controller_->ForceRedraw();
 
+  tray_icon_.Add(GetHandle());
+
   return true;
 }
 
 void FlutterWindow::OnDestroy() {
+  tray_icon_.Remove();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -51,6 +64,25 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_CLOSE && !quitting_ && tray_icon_.is_visible()) {
+    ::ShowWindow(hwnd, SW_HIDE);
+    return 0;
+  }
+  if (message == QuitMessage()) {
+    Quit();
+    return 0;
+  }
+  switch (tray_icon_.HandleMessage(message, wparam, lparam)) {
+    case TrayIcon::Action::kOpen:
+      Open();
+      return 0;
+    case TrayIcon::Action::kQuit:
+      Quit();
+      return 0;
+    case TrayIcon::Action::kNone:
+      break;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -68,4 +100,14 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+}
+
+void FlutterWindow::Open() {
+  ::ShowWindow(GetHandle(), ::IsIconic(GetHandle()) ? SW_RESTORE : SW_SHOW);
+  ::SetForegroundWindow(GetHandle());
+}
+
+void FlutterWindow::Quit() {
+  quitting_ = true;
+  ::PostMessageW(GetHandle(), WM_CLOSE, 0, 0);
 }

@@ -6,9 +6,11 @@
 
 #include <memory>
 
+#include "tray_icon.h"
 #include "win32_window.h"
 
-// A window that does nothing but host a Flutter view.
+// A window that hosts a Flutter view. Closing it leaves the application running
+// behind an icon next to the clock.
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
@@ -23,6 +25,15 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  // Brings the window back from wherever it was.
+  void Open();
+
+  // Closes the application for real, after Dart has saved its work.
+  void Quit();
+
+  TrayIcon tray_icon_;
+  bool quitting_ = false;
+
   // The project to run.
   flutter::DartProject project_;
 

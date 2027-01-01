@@ -134,7 +134,8 @@ void main() {
   ) async {
     final device = Device(FakeGoogle(), clock: () => now, secrets: const {});
     final opened = <Uri>[];
-    tester.view.physicalSize = sizes['компьютер']!;
+    // Самое маленькое окно, до которого даёт сжать Windows.
+    tester.view.physicalSize = const Size(400, 560);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -147,11 +148,28 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Синхронизация: не подключена'));
     await tester.pumpAndSettle();
-    await tapText(tester, 'Открыть страницу ключа');
-    await tapText(tester, 'Открыть страницу Drive API');
-    expect(opened.map((u) => u.host).toSet(), {'console.cloud.google.com'});
+    for (final button in [
+      'Открыть страницу ключа',
+      'Открыть страницу Drive API',
+      'Если что-то не получилось',
+      'Открыть список ключей',
+    ]) {
+      await tester.ensureVisible(find.text(button));
+      await tester.pumpAndSettle();
+      await tapText(tester, button);
+    }
+    expect(opened.map((u) => '$u'), [
+      'https://console.cloud.google.com/auth/overview/personal',
+      'https://console.cloud.google.com/apis/library/drive.googleapis.com',
+      'https://console.cloud.google.com/auth/clients',
+    ]);
+
+    // Ошибку видно, куда бы ни была прокручена инструкция.
     await tapText(tester, 'Подключить');
-    expect(find.textContaining('Не нашёл ключ'), findsOneWidget);
+    expect(find.textContaining('Не нашёл ключ').hitTestable(), findsOneWidget);
+    await tester.ensureVisible(find.text('Открыть страницу ключа'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Не нашёл ключ').hitTestable(), findsOneWidget);
   });
 
   testWidgets('без сети видно, сколько правок ждёт отправки', (tester) async {

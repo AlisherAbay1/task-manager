@@ -1,5 +1,13 @@
 # Project-level configuration.
 cmake_minimum_required(VERSION 3.14)
+
+# Link the C++ runtime statically: otherwise the application does not start on
+# computers without the Visual C++ redistributable. The policy makes CMake obey
+# the variable, here and in the subdirectories, plugins included.
+cmake_policy(SET CMP0091 NEW)
+set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 project(skill_timer LANGUAGES CXX)
 
 # The name of the executable created for the application. Change this to change
