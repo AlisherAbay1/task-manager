@@ -126,6 +126,37 @@ bool IsUnpacked(const Payload& payload, const std::wstring& folder) {
   return true;
 }
 
+// The first three numbers of the version of a program, 0 if there is none.
+uint64_t ReadVersion(const std::wstring& exe) {
+  DWORD unused = 0;
+  const DWORD size = ::GetFileVersionInfoSizeW(exe.c_str(), &unused);
+  std::vector<uint8_t> data(size);
+  VS_FIXEDFILEINFO* info = nullptr;
+  UINT length = 0;
+  if (size == 0 ||
+      !::GetFileVersionInfoW(exe.c_str(), 0, size, data.data()) ||
+      !::VerQueryValueW(data.data(), L"\\", reinterpret_cast<void**>(&info),
+                        &length) ||
+      length < sizeof(*info)) {
+    return 0;
+  }
+  return static_cast<uint64_t>(info->dwFileVersionMS) << 16 |
+         HIWORD(info->dwFileVersionLS);
+}
+
+// An old file left in the downloads folder must not undo an update.
+bool IsNewerInstalled(const std::wstring& folder) {
+  // Without the id the folder is not a complete application.
+  if (::GetFileAttributesW((folder + kIdFile).c_str()) ==
+      INVALID_FILE_ATTRIBUTES) {
+    return false;
+  }
+  wchar_t self[MAX_PATH * 4];
+  const DWORD length = ::GetModuleFileNameW(nullptr, self, ARRAYSIZE(self));
+  if (length == 0 || length >= ARRAYSIZE(self)) return false;
+  return ReadVersion(folder + kExe) > ReadVersion(self);
+}
+
 // Windows does not allow writing to a program that is running.
 bool IsRunning(const std::wstring& exe) {
   HandleCloser file{::CreateFileW(exe.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
@@ -256,7 +287,7 @@ void Run(const wchar_t* arguments) {
 
   const Payload payload = ReadPayload();
   const std::wstring folder = FindFolder();
-  if (!IsUnpacked(payload, folder)) {
+  if (!IsUnpacked(payload, folder) && !IsNewerInstalled(folder)) {
     const std::wstring exe = folder + kExe;
     if (IsRunning(exe)) {
       AskToQuit(exe);

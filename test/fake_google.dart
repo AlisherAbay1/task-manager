@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -17,6 +18,9 @@ class FakeGoogle {
   bool apiEnabled = true;
   bool accessRevoked = false;
 
+  /// Запросы уходят, но ответа на них нет никогда.
+  bool silent = false;
+
   /// Файл сохранится, но ответ об этом потеряется.
   bool loseNextReply = false;
 
@@ -35,6 +39,7 @@ class FakeGoogle {
   Future<http.Response> _handle(http.Request request) async {
     requests++;
     if (!online) throw const SocketException('нет сети');
+    if (silent) await Completer<void>().future;
     if (request.url.path == '/token') return _token(request.bodyFields);
     if (!apiEnabled) return _error(403, 'accessNotConfigured');
     final bearer = request.headers['authorization']?.split(' ').last;
@@ -60,8 +65,9 @@ class FakeGoogle {
   http.Response _store(String id, String name, List<int> content) {
     files[id] = (name: name, content: content);
     uploads.add(name);
-    duringUpload?.call();
+    final hook = duringUpload;
     duringUpload = null;
+    hook?.call();
     if (loseNextReply) {
       loseNextReply = false;
       throw const SocketException('связь оборвалась');

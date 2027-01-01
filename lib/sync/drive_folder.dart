@@ -101,9 +101,12 @@ class DriveFolder {
     )..headers['authorization'] = 'Bearer $_token';
     if (contentType != null) request.headers['content-type'] = contentType;
     if (body != null) request.bodyBytes = body;
-    final response = await http.Response.fromStream(
-      await _http.send(request),
-    ).timeout(networkTimeout);
+    // Предел на весь запрос: без него обрыв связи посреди отправки остановил
+    // бы обмен навсегда.
+    final response = await _http
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(transferTimeout);
     if (response.statusCode == HttpStatus.ok) return response;
     throw _problem(response);
   });

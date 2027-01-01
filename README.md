@@ -94,8 +94,8 @@ python tool/build_portable.py
 Exe и APK собирает GitHub (`.github/workflows/build.yml`), Android SDK на компьютере не нужен. Каждая отправка кода в `main` и `dev` проверяется тестами, сценарием в эмуляторе и запуском exe на Windows, результаты лежат в запусках Actions. Чтобы выпустить версию, подними `version` в `pubspec.yaml` и отправь тег:
 
 ```powershell
-git tag v0.5.0
-git push origin v0.5.0
+git tag v0.5.1
+git push origin v0.5.1
 ```
 
 Оба файла появятся в Releases.

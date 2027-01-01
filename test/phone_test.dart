@@ -241,10 +241,55 @@ void main() {
       phone.startTimer(skill.id);
       phone.dispose();
       now = now.add(hour * 9);
-      phone = open();
+      phone = open()..tick();
       expect(phone.gap!.duration, hour * 9);
       expect(phone.allTimeFor(null), Duration.zero);
       expect(noticeOf(phone), isNull);
+    });
+
+    test('отправка в фоне не останавливает долгое занятие', () {
+      final skill = music(phone);
+      phone.startTimer(skill.id);
+      final start = now;
+      phone.dispose();
+      for (var i = 0; i < 2; i++) {
+        now = now.add(hour * 3);
+        phone = open();
+        expect(phone.gap, isNull);
+        expect(noticeOf(phone)!.startedAt, start);
+        // Уровень за это время пока не показываем: его могут не засчитать.
+        expect(phone.levelUps.value, isEmpty);
+        phone.dispose();
+      }
+      // Спрашиваем, когда программу открыли.
+      phone = open()..tick();
+      expect(phone.gap!.duration, hour * 6);
+      phone.acceptGap();
+      expect(phone.allTimeFor(null), hour * 6);
+      expect(phone.levelUps.value, hasLength(1));
+    });
+
+    test('новые поднавыки с компьютера не съедают вопрос', () async {
+      await sync.connectWith(code);
+      final skill = music();
+      await sync.syncNow();
+      store.startTimer(skill.id);
+      now = now.add(hour * 5);
+      final pc = Device(google, clock: () => now);
+      addTearDown(pc.dispose);
+      await pc.sync.syncNow();
+      pc.store.addSkill(
+        name: 'Ритм',
+        color: 1,
+        icon: 'music',
+        parentId: skill.id,
+      );
+      await pc.sync.syncNow();
+      await sync.syncNow();
+      expect(store.subskillsOf(skill.id), hasLength(1));
+      store.tick();
+      expect(store.gap!.duration, hour * 5);
+      expect(store.allTimeFor(null), Duration.zero);
     });
 
     test('новый уровень дождётся, пока его увидят', () {
@@ -344,9 +389,8 @@ void main() {
       state(tester, AppLifecycleState.resumed);
       addTearDown(() => state(tester, AppLifecycleState.resumed));
       final skill = music();
+      // Экран уже на месте, и второй раз Android об этом не скажет.
       await openApp(tester, const Size(390, 844));
-      state(tester, AppLifecycleState.inactive);
-      state(tester, AppLifecycleState.resumed);
       store.startTimer(skill.id);
       final before = store.ticks.value;
       await tester.pump(const Duration(seconds: 3));

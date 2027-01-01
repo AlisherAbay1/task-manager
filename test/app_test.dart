@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,8 +7,10 @@ import 'package:skill_timer/data/database.dart';
 import 'package:skill_timer/data/models.dart';
 import 'package:skill_timer/data/store.dart';
 import 'package:skill_timer/logic/stats.dart';
+import 'package:skill_timer/sync/sync_service.dart';
 import 'package:skill_timer/ui/app.dart';
 import 'package:skill_timer/ui/bar_chart.dart';
+import 'package:skill_timer/ui/dialogs.dart';
 import 'package:skill_timer/ui/widgets.dart';
 
 import 'fake_google.dart';
@@ -207,6 +211,30 @@ void main() {
     expect(find.text('Подключить'), findsOneWidget);
   });
 
+  testWidgets('запрос без ответа не держит обмен вечно', (tester) async {
+    final google = FakeGoogle();
+    final Device(:store, :sync, :dispose) = Device(google, clock: () => now);
+    unawaited(sync.syncNow());
+    await tester.pump();
+    expect(sync.state, SyncState.done);
+
+    google.silent = true;
+    store.addSkill(name: 'Музыка', color: 0, icon: 'music');
+    unawaited(sync.syncNow());
+    await tester.pump(minute);
+    expect(sync.state, SyncState.syncing);
+    await tester.pump(minute);
+    expect(sync.state, SyncState.offline);
+
+    // Дальше программа пробует сама.
+    google.silent = false;
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pump();
+    expect(sync.state, SyncState.done);
+    expect(sync.unsentCount, 0);
+    dispose();
+  });
+
   testWidgets('полоса дня не считает поднавыки дважды', (tester) async {
     final music = store.addSkill(name: 'Музыка', color: 0, icon: 'music');
     final rhythm = store.addSkill(
@@ -322,6 +350,30 @@ void main() {
     await tapText(tester, 'Засчитать');
     expect(store.timer!.isPaused, isFalse);
     expect(store.todayTotal, const Duration(hours: 2));
+  });
+
+  testWidgets('диалог говорит, что навык уже удалили', (tester) async {
+    await open(tester, sizes['телефон']!);
+    final shell = tester.element(find.byType(HomeShell));
+    for (final (show, button) in [
+      ((Skill s) => showAddTimeDialog(shell, store, s), 'Добавить'),
+      ((Skill s) => showGoalDialog(shell, store, skill: s), 'Сохранить'),
+      ((Skill s) => showSkillDialog(shell, store, skill: s), 'Сохранить'),
+    ]) {
+      final skill = store.addSkill(name: 'Гитара', color: 1, icon: 'music');
+      show(skill);
+      await tester.pumpAndSettle();
+      store.deleteSkill(skill); // это сделало другое устройство
+      await tapText(tester, button);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        find.text('Навык «Гитара» удалили на другом устройстве.'),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    }
+    expect(store.statsTotals(null), isEmpty);
   });
 
   testWidgets('тема переключается и запоминается', (tester) async {

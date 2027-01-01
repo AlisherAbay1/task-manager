@@ -6,6 +6,9 @@ import 'package:http/http.dart' as http;
 
 const networkTimeout = Duration(seconds: 30);
 
+/// Для запросов с файлами: по слабой связи они идут дольше.
+const transferTimeout = Duration(minutes: 2);
+
 /// Обмен не удался. [message] можно показать человеку.
 class SyncException implements Exception {
   const SyncException(this.message);

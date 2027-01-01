@@ -470,6 +470,46 @@ void main() {
       expect(google.files, hasLength(1), reason: 'файл у копий общий');
     });
 
+    test('непредвиденная ошибка не останавливает обмен навсегда', () async {
+      add(pc, 'Музыка');
+      google.duringUpload = () => throw StateError('сломалось');
+      await pc.sync.syncNow();
+      expect(pc.sync.state, SyncState.failed);
+      expect(pc.sync.error!.message, contains('сломалось'));
+      await pc.sync.syncNow();
+      expect(pc.sync.state, SyncState.done);
+    });
+
+    test('навык удалили, пока здесь был открыт диалог', () async {
+      final music = add(pc, 'Музыка');
+      final rhythm = add(pc, 'Ритм', parent: music);
+      practise(pc, music, 10);
+      await syncAll();
+      final entry = phone.store.entriesOf(music.id).single;
+      phone.store.deleteEntry(entry);
+
+      // Поднавык растворился в навыке: время достаётся ему.
+      now = now.add(minute);
+      pc.store.deleteSkill(rhythm);
+      await syncAll();
+      expect(phone.store.addManualTime(rhythm.id, now, minute * 30), isTrue);
+      expect(minutesOf(phone, 'Музыка'), 30);
+      await syncAll();
+      expectSame();
+
+      // Навыка больше нет: записать время некуда.
+      now = now.add(minute);
+      pc.store.deleteSkill(pc.store.skillById(music.id)!);
+      await syncAll();
+      expect(phone.store.livingId(music.id), isNull);
+      expect(phone.store.addManualTime(music.id, now, minute), isFalse);
+      expect(phone.store.restoreEntry(entry), isFalse);
+      expect(phone.store.setGoal(music.id, 30, GoalKind.daily), isFalse);
+      await syncAll();
+      expect(pc.store.allSkills, isEmpty);
+      expect(phone.store.statsTotals(null), isEmpty);
+    });
+
     test('испорченный файл не мешает остальным', () async {
       add(pc, 'Музыка');
       await pc.sync.syncNow();
@@ -520,6 +560,52 @@ void main() {
       await pc.sync.flush();
       expect(google.requests, requests, reason: 'зря не стучимся');
       expect(pc.sync.unsentCount, 2);
+    });
+
+    const code = 'skills1|id|secret|refresh';
+
+    test('возврат к прежнему аккаунту отправляет всё новое', () async {
+      add(pc, 'Музыка');
+      await pc.sync.syncNow();
+      final first = Map.of(google.files);
+      pc.sync.disconnect();
+
+      google.files.clear(); // другой аккаунт
+      await pc.sync.connectWith(code);
+      add(pc, 'Английский');
+      await pc.sync.syncNow();
+      pc.sync.disconnect();
+
+      google.files
+        ..clear()
+        ..addAll(first);
+      google.online = false;
+      await pc.sync.connectWith(code);
+      expect(pc.sync.state, SyncState.offline);
+      google.online = true;
+      await pc.sync.syncNow();
+      await phone.sync.syncNow();
+      expect(phone.store.skills, hasLength(2));
+
+      // Дальше отправляется только новое.
+      final uploads = google.uploads.length;
+      await pc.sync.syncNow();
+      expect(google.uploads, hasLength(uploads));
+    });
+
+    test('прежний обмен не мешает новому подключению', () async {
+      add(pc, 'Музыка');
+      late Future<void> connected;
+      google.duringUpload = () {
+        pc.sync.disconnect();
+        google.files.clear(); // другой аккаунт
+        connected = pc.sync.connectWith(code);
+      };
+      await pc.sync.syncNow();
+      await connected;
+      expect(pc.sync.state, SyncState.done);
+      expect(google.uploads, hasLength(2));
+      expect(google.files, hasLength(1));
     });
 
     late Directory folder;
@@ -625,6 +711,47 @@ void main() {
       await done;
       expect(fresh.sync.state, SyncState.off);
       expect(fresh.sync.error!.message, contains('не дал доступ'));
+    });
+
+    test('обмен не сбивает повторный вход', () async {
+      saveKey();
+      final again = device(
+        keyFolder: () async => folder,
+        openBrowser: (_) async {},
+      );
+      google.accessRevoked = true;
+      await again.sync.syncNow();
+      expect(again.sync.state, SyncState.signedOut);
+
+      final done = again.sync.connect();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(again.sync.state, SyncState.signingIn);
+      final requests = google.requests;
+      // Человек на секунду вернулся в окно.
+      add(again, 'Музыка');
+      again.sync.onResumed();
+      await again.sync.syncNow();
+      expect(again.sync.state, SyncState.signingIn);
+      expect(google.requests, requests);
+
+      again.sync.cancelConnect();
+      await done;
+      expect(again.sync.state, SyncState.signedOut);
+    });
+
+    test('после непредвиденной ошибки можно подключиться снова', () async {
+      var broken = true;
+      final fresh = device(
+        secrets: const {},
+        keyFolder: () async =>
+            broken ? throw const FileSystemException('файл занят') : folder,
+      );
+      await fresh.sync.connect();
+      expect(fresh.sync.state, SyncState.off);
+      expect(fresh.sync.error!.message, contains('файл занят'));
+      broken = false;
+      await fresh.sync.connect();
+      expect(fresh.sync.error!.message, contains('Не нашёл ключ'));
     });
 
     test('пропуск хранится зашифрованным', () {

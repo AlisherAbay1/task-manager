@@ -105,6 +105,18 @@ void main() {
       expect(store.allTimeFor(null), const Duration(hours: 8, minutes: 10));
     });
 
+    test('засчитывается ровно то, о чём спросили', () {
+      now = now.add(const Duration(hours: 9)); // вопрос ждал ответа
+      store.acceptGap();
+      wait(const Duration(minutes: 5));
+      expect(
+        store.timer!.elapsed(now),
+        const Duration(hours: 8, minutes: 15),
+      );
+      store.stopTimer();
+      expect(store.allTimeFor(null), const Duration(hours: 8, minutes: 15));
+    });
+
     test('продолжить без него', () {
       store.resumeTimer();
       wait(const Duration(minutes: 5));
@@ -348,6 +360,32 @@ void main() {
     });
   });
 
+  group('часы перевели назад', () {
+    test('уже прошедшее время остаётся', () {
+      store.startTimer(english.id);
+      wait(const Duration(hours: 1));
+      now = now.subtract(const Duration(hours: 3));
+      wait(const Duration(minutes: 10));
+      expect(store.timer!.elapsed(now), const Duration(minutes: 69, seconds: 30));
+      store.stopTimer();
+      expect(
+        store.allTimeFor(english.id),
+        const Duration(minutes: 69, seconds: 30),
+      );
+    });
+
+    test('и когда таймер останавливают сразу после этого', () {
+      for (final finish in [store.stopTimer, store.pauseTimer]) {
+        store.startTimer(english.id);
+        wait(const Duration(hours: 1));
+        now = now.subtract(const Duration(hours: 3));
+        finish();
+      }
+      expect(store.timer!.accumulated, const Duration(hours: 1));
+      expect(store.allTimeFor(english.id), const Duration(hours: 2));
+    });
+  });
+
   group('перезапуск', () {
     late Directory dir;
     String path() => '${dir.path}${Platform.pathSeparator}skills.db';
@@ -362,7 +400,7 @@ void main() {
     void restart(Duration pause) {
       store.dispose();
       now = now.add(pause);
-      store = open(AppDatabase.open(path()));
+      store = open(AppDatabase.open(path()))..tick();
     }
 
     tearDown(() {
@@ -405,6 +443,43 @@ void main() {
         store.timer!.elapsed(now),
         const Duration(hours: 3, minutes: 10),
       );
+    });
+
+    test('вопрос о пропущенном времени ждёт ответа', () {
+      store.startTimer(english.id);
+      wait(const Duration(minutes: 10));
+      restart(const Duration(hours: 3));
+      restart(const Duration(hours: 12));
+      expect(store.gap!.duration, const Duration(hours: 3));
+      expect(store.timer!.isPaused, isTrue);
+      store.acceptGap();
+      restart(Duration.zero);
+      expect(store.gap, isNull);
+      expect(store.timer!.isPaused, isFalse);
+      expect(
+        store.allTimeFor(null),
+        const Duration(hours: 3, minutes: 10),
+      );
+    });
+
+    test('ответ на вопрос второй раз не спрашивают', () {
+      for (final answer in [
+        () => store.resumeTimer(),
+        () => store.stopTimer(),
+        () => store.startTimer(
+          store.addSkill(name: 'Гитара', color: 1, icon: 'music').id,
+        ),
+        () => store.deleteSkill(english),
+      ]) {
+        store.startTimer(english.id);
+        wait(const Duration(minutes: 10));
+        restart(const Duration(hours: 3));
+        expect(store.gap, isNotNull);
+        answer();
+        store.pauseTimer();
+        restart(Duration.zero);
+        expect(store.gap, isNull);
+      }
     });
 
     test('поднавыки и опыт переживают перезапуск', () {

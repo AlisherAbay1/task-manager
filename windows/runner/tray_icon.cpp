@@ -19,7 +19,8 @@ constexpr const wchar_t kOpen[] =
     L"\u041e\u0442\u043a\u0440\u044b\u0442\u044c";
 constexpr const wchar_t kQuit[] = L"\u0412\u044b\u0439\u0442\u0438";
 
-// Explorer sends this after a restart, when all icons are gone.
+// Explorer sends this after a restart, when all icons are gone, but also when
+// the scale of the screen changes and they are still there.
 UINT TaskbarCreatedMessage() {
   static const UINT message = ::RegisterWindowMessageW(L"TaskbarCreated");
   return message;
@@ -51,6 +52,8 @@ void TrayIcon::Add(HWND window) {
   data.uCallbackMessage = kTrayMessage;
   data.hIcon = icon_;
   ::wcscpy_s(data.szTip, kTip);
+  // An icon that is already there cannot be added again.
+  ::Shell_NotifyIconW(NIM_DELETE, &data);
   visible_ = ::Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
   data.uVersion = NOTIFYICON_VERSION_4;
   ::Shell_NotifyIconW(NIM_SETVERSION, &data);

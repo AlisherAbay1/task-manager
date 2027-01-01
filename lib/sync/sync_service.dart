@@ -105,6 +105,9 @@ class SyncService extends ChangeNotifier {
 
   static const _syncedAtKey = 'synced_at';
   static const _deviceKey = 'device_id';
+
+  /// `1`, если после нового подключения ещё не отправлен полный снимок.
+  static const _uploadAllKey = 'upload_all';
   static final _fileName = RegExp(r'^device-.+\.json\.gz$');
 
   final AppStore _store;
@@ -124,6 +127,7 @@ class SyncService extends ChangeNotifier {
   int _failures = 0;
   SyncState _state = SyncState.off;
   SyncException? _error;
+  bool _signingIn = false;
   bool _disposed = false;
 
   SyncState get state => _state;
@@ -136,6 +140,11 @@ class SyncService extends ChangeNotifier {
   int get unsentCount => _store.unsentCount;
   bool get isConnected => _saved.containsKey('refresh_token');
 
+  /// Есть ли смысл обмениваться самим, без просьбы человека. Пока он входит
+  /// заново, прежний доступ только помешал бы.
+  bool get _canSync =>
+      isConnected && !_signingIn && _state != SyncState.signedOut;
+
   /// Подключается кодом с компьютера, а не входом в браузере.
   bool get joinsByCode => _scan != null;
 
@@ -145,8 +154,7 @@ class SyncService extends ChangeNotifier {
   }
 
   void _onStoreChanged() {
-    if (!isConnected || _state == SyncState.signedOut) return;
-    if (_store.unsentCount == 0) return;
+    if (!_canSync || _store.unsentCount == 0) return;
     // Во время обмена новые правки подождут его конца.
     if (_running == null) _schedule(_afterChange);
     _notify();
@@ -155,7 +163,7 @@ class SyncService extends ChangeNotifier {
   /// Окно снова на экране: другое устройство могло что-то прислать.
   void onResumed() {
     final last = _lastAttempt;
-    if (!isConnected || _state == SyncState.signedOut) return;
+    if (!_canSync) return;
     if (last != null && DateTime.now().difference(last) < _retries.first) {
       return;
     }
@@ -165,8 +173,8 @@ class SyncService extends ChangeNotifier {
   /// Перед закрытием окна досылает последние правки, но не держит окно, если
   /// связи нет.
   Future<void> flush() async {
-    if (!isConnected || _store.unsentCount == 0) return;
-    if (_state == SyncState.signedOut || _state == SyncState.offline) return;
+    if (!_canSync || _store.unsentCount == 0) return;
+    if (_state == SyncState.offline) return;
     await syncNow().timeout(const Duration(seconds: 4), onTimeout: () {});
   }
 
@@ -175,13 +183,14 @@ class SyncService extends ChangeNotifier {
   /// Компьютер берёт ключ программы из папки загрузок и открывает вход в
   /// Google, телефон открывает сканер.
   Future<void> connect() async {
-    if (_state == SyncState.signingIn) return;
+    if (_signingIn) return;
     final scan = _scan;
     await _connect(() async {
       if (scan != null) {
         final text = await scan();
         return text == null ? null : JoinCode.parse(text);
       }
+      _signingIn = true;
       final client = await _findKey();
       _set(SyncState.signingIn);
       return JoinCode(client, await _auth.signIn(client));
@@ -201,23 +210,36 @@ class SyncService extends ChangeNotifier {
   Future<void> _connect(Future<JoinCode?> Function() receive) async {
     try {
       final access = await receive();
+      // Обмен, начатый с прежним доступом, должен с ним и закончиться.
+      while (_running != null) {
+        await _running;
+      }
       if (_disposed || access == null) return;
-      _saved = {
+      final saved = {
         'client_id': access.client.id,
         'client_secret': access.client.secret,
         'refresh_token': access.refreshToken,
       };
-      _secrets.write(_saved);
+      // Это мог быть другой аккаунт, где здешних данных ещё нет, а отметки
+      // «отправлено» остались от прежнего.
+      _store.setSettingQuietly(_uploadAllKey, '1');
+      _secrets.write(saved);
+      _saved = saved;
       _access = null;
     } on SyncException catch (error) {
-      _set(
-        isConnected ? SyncState.signedOut : SyncState.off,
-        error is SignInCancelled ? null : error,
+      return _failConnect(error is SignInCancelled ? null : error);
+    } catch (error) {
+      return _failConnect(
+        SyncException('Подключиться не получилось. Причина: $error'),
       );
-      return;
+    } finally {
+      _signingIn = false;
     }
     await syncNow();
   }
+
+  void _failConnect(SyncException? error) =>
+      _set(isConnected ? SyncState.signedOut : SyncState.off, error);
 
   void cancelConnect() => _auth.cancelSignIn();
 
@@ -260,8 +282,9 @@ class SyncService extends ChangeNotifier {
   // --- Обмен ---
 
   /// Обменивается прямо сейчас. Если обмен уже идёт, ждёт его.
-  Future<void> syncNow() =>
-      _running ??= _run().whenComplete(() => _running = null);
+  Future<void> syncNow() => _signingIn
+      ? Future.value()
+      : _running ??= _run().whenComplete(() => _running = null);
 
   Future<void> _run() async {
     if (!isConnected) return;
@@ -282,11 +305,18 @@ class SyncService extends ChangeNotifier {
       _finish(SyncState.signedOut, null, error);
     } on SyncException catch (error) {
       _finish(SyncState.failed, _interval, error);
+    } catch (error) {
+      _finish(
+        SyncState.failed,
+        _interval,
+        SyncException('Обмен прервался. Причина: $error'),
+      );
     }
   }
 
   void _finish(SyncState state, Duration? next, [SyncException? error]) {
-    if (_disposed) return;
+    // Если человек уже входит заново, о прежнем обмене говорить незачем.
+    if (_disposed || _signingIn) return;
     // Пока шёл обмен, могли нажать «Отключить».
     if (!isConnected) return _set(SyncState.off);
     if (next != null) {
@@ -345,7 +375,8 @@ class SyncService extends ChangeNotifier {
       }
     }
 
-    if (own == null || _store.unsentCount > 0) {
+    final all = _store.setting(_uploadAllKey) == '1';
+    if (own == null || all || _store.unsentCount > 0) {
       final snapshot = _store.takeSnapshot();
       final bytes = gzip.encode(utf8.encode(jsonEncode(snapshot.data)));
       final sent = own == null
@@ -353,6 +384,7 @@ class SyncService extends ChangeNotifier {
           : await drive.update(own.mark.id, bytes);
       if (_disposed) return;
       _store.markSent(snapshot, file: sent.mark);
+      if (all) _store.setSettingQuietly(_uploadAllKey, '0');
     }
     if (problem != null) throw problem;
   }

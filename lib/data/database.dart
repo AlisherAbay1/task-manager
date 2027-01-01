@@ -290,7 +290,28 @@ class AppDatabase {
     );
   }
 
-  void saveTimer(RunningTimer? t) {
+  static const _gapKey = 'timer_gap';
+
+  /// Пропуск, про который человек ещё не ответил. Таймер при этом стоит на
+  /// паузе с начала пропуска: иначе запись устарела.
+  TimeGap? loadGap() {
+    final timer = loadTimer();
+    if (timer == null || !timer.isPaused) return null;
+    final times = (setting(_gapKey) ?? '').split(' ').map(int.tryParse);
+    if (times.toList() case [final from?, final to?]
+        when from == _ms(timer.lastSeen) && to > from) {
+      return TimeGap(skillId: timer.skillId, from: _time(from), to: _time(to));
+    }
+    return null;
+  }
+
+  /// Записывает таймер и вместе с ним вопрос о пропущенном времени [gap].
+  void saveTimer(RunningTimer? t, TimeGap? gap) {
+    if (gap == null) {
+      _db.execute('DELETE FROM settings WHERE key = ?', [_gapKey]);
+    } else {
+      setSetting(_gapKey, '${_ms(gap.from)} ${_ms(gap.to)}');
+    }
     if (t == null) {
       _db.execute('DELETE FROM timer');
       return;
@@ -311,11 +332,15 @@ class AppDatabase {
 
   /// Записывает отрезок и новое состояние таймера вместе: сбой между ними
   /// потерял бы время или засчитал его дважды.
-  void saveEntryAndTimer(TimeEntry? entry, RunningTimer? timer, DateTime now) =>
-      _transaction(() {
-        if (entry != null) saveEntry(entry, now);
-        saveTimer(timer);
-      });
+  void saveEntryAndTimer(
+    TimeEntry? entry,
+    RunningTimer? timer,
+    TimeGap? gap,
+    DateTime now,
+  ) => _transaction(() {
+    if (entry != null) saveEntry(entry, now);
+    saveTimer(timer, gap);
+  });
 
   // --- Настройки ---
 

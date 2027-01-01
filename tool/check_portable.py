@@ -1,6 +1,6 @@
 """Проверяет готовый одиночный exe на живом окне Windows.
 
-    python tool/check_portable.py build/SkillTimer-0.5.0.exe
+    python tool/check_portable.py build/SkillTimer-0.5.1.exe
 
 Программа запускается на временной базе, настоящие данные не трогает. Но если
 она уже запущена из %LOCALAPPDATA%\\SkillTimer, проверка её закроет.
@@ -33,6 +33,7 @@ WM_CLOSE = 0x10
 TRAY_MESSAGE = 0x8000 + 1  # WM_APP + 1, см. windows/runner/tray_icon.cpp
 NIN_SELECT = 0x400
 QUIT = user32.RegisterWindowMessageW('SkillTimerQuit')
+TASKBAR_CREATED = user32.RegisterWindowMessageW('TaskbarCreated')
 FOLDER = Path(os.environ['LOCALAPPDATA'], 'SkillTimer')
 
 
@@ -120,6 +121,14 @@ def remove(file):
         return False
 
 
+def write(file, data):
+    try:
+        file.write_bytes(data)
+        return True
+    except PermissionError:
+        return False
+
+
 def close_all():
     running = windows()
     for window in running:
@@ -186,6 +195,34 @@ def main():
         assert start() == 0
         window = wait('окно открылось', shown)
         assert (FOLDER / 'skill_timer.exe').stat().st_mtime_ns == before
+
+        print('Старый файл не заменяет новую версию')
+        close_all()
+        installed = FOLDER / 'skill_timer.exe'
+        original = installed.read_bytes()
+        # Номер версии лежит в exe сразу после этой подписи.
+        at = original.index(bytes.fromhex('bd04effe')) + 8
+        newer = original[:at + 2] + b'\x63\0' + original[at + 4:]
+        wait('номер версии поднят', lambda: write(installed, newer))
+        mark.write_bytes(bytes(32))
+        assert start() == 0
+        window = wait('окно открылось', shown)
+        assert installed.read_bytes() == newer, 'новую версию заменили'
+        close_all()
+        wait('номер версии возвращён', lambda: write(installed, original))
+        assert start() == 0
+        window = wait('окно открылось', shown)
+        assert mark.read_bytes() == current
+
+        print('Крестик прячет окно и после смены масштаба экрана')
+        wait('значок появился', lambda: has_icon(window))
+        user32.PostMessageW(window, TASKBAR_CREATED, 0, 0)
+        time.sleep(1)
+        assert has_icon(window), 'значок пропал'
+        user32.PostMessageW(window, WM_CLOSE, 0, 0)
+        wait('окно спрятано', lambda: not user32.IsWindowVisible(window))
+        time.sleep(2)
+        assert window in windows(), 'программа закрылась'
 
         if os.environ.get('CI'):
             # Без отдельной базы: только там, где нет настоящих данных.

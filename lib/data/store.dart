@@ -39,6 +39,7 @@ class AppStore extends ChangeNotifier {
     _entries = _db.loadEntries();
     _goals = _db.loadGoals();
     _timer = _db.loadTimer();
+    _gap = _db.loadGap();
     _today = dayOf(_now());
     _lastSaved = _now();
     // Уровни считаются на момент, когда программу видели последний раз:
@@ -48,12 +49,12 @@ class AppStore extends ChangeNotifier {
       ..value = _loadLevelUps()
       ..addListener(_saveLevelUps);
     applyTaps(taps);
-    _checkGap(_now());
     _updateLevels();
   }
 
   /// Если приложение не видело идущий таймер дольше этого, спрашиваем, что
-  /// делать с пропущенным временем.
+  /// делать с пропущенным временем. Замечает это [tick], то есть только при
+  /// открытом экране: в фоне спрашивать некого, и таймер просто идёт дальше.
   final Duration gapThreshold;
   static const _heartbeat = Duration(seconds: 15);
 
@@ -107,6 +108,15 @@ class AppStore extends ChangeNotifier {
       if (s.id == id) return s;
     }
     return null;
+  }
+
+  /// Навык, которому достанется новое время [skillId]: он сам или тот, в
+  /// который его влили. `null`, если навык удалили: это могло случиться на
+  /// другом устройстве, пока здесь был открыт диалог.
+  String? livingId(String skillId) {
+    if (skillById(skillId) != null) return skillId;
+    final target = _db.mergedInto(skillId);
+    return target == null || skillById(target) == null ? null : target;
   }
 
   Skill? parentOf(Skill skill) {
@@ -202,7 +212,7 @@ class AppStore extends ChangeNotifier {
       if (ids.contains(_timer?.skillId)) {
         _timer = null;
         _gap = null;
-        _db.saveTimer(null);
+        _db.saveTimer(null, null);
       }
       _db.deleteSkills(ids, _now());
       _entries = _entries.where((e) => !ids.contains(e.skillId)).toList();
@@ -235,6 +245,7 @@ class AppStore extends ChangeNotifier {
       return;
     }
     final now = _now();
+    _gap = null;
     _replaceTimer(
       RunningTimer(
         skillId: skillId,
@@ -249,15 +260,15 @@ class AppStore extends ChangeNotifier {
   void pauseTimer({DateTime? at}) {
     final t = _timer;
     if (t == null || t.isPaused) return;
-    final now = at ?? _now();
+    final end = _segmentEnd(t, at ?? _now());
     _replaceTimer(
       RunningTimer(
         skillId: t.skillId,
         segmentStart: null,
-        accumulated: t.elapsed(now),
-        lastSeen: now,
+        accumulated: t.elapsed(end),
+        lastSeen: end,
       ),
-      now,
+      end,
     );
   }
 
@@ -297,28 +308,43 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  /// Засчитывает пропущенное время, и таймер идёт дальше.
+  /// Засчитывает пропущенное время, и таймер идёт дальше. Засчитывается ровно
+  /// то, о чём спросили, сколько бы человек ни думал над ответом.
   void acceptGap() {
     final gap = _gap;
     final t = _timer;
     if (gap == null || t == null) return;
     final now = _now();
     _gap = null;
+    _timer = RunningTimer(
+      skillId: t.skillId,
+      segmentStart: gap.from,
+      accumulated: t.accumulated,
+      lastSeen: gap.to,
+    );
     _replaceTimer(
       RunningTimer(
         skillId: t.skillId,
-        segmentStart: gap.from,
-        accumulated: t.accumulated,
+        segmentStart: now,
+        accumulated: t.accumulated + gap.duration,
         lastSeen: now,
       ),
-      now,
+      gap.to,
     );
   }
 
-  /// Сохраняет текущий отрезок до [segmentEnd] и ставит на его место [next].
-  void _replaceTimer(RunningTimer? next, DateTime segmentEnd) {
+  /// Часы могли перевести назад, за начало отрезка. Тогда верить можно только
+  /// моменту, когда таймер видели последний раз.
+  static DateTime _segmentEnd(RunningTimer t, DateTime at) {
+    final start = t.segmentStart;
+    return start != null && at.isBefore(start) ? t.lastSeen : at;
+  }
+
+  /// Сохраняет текущий отрезок до [end] и ставит на его место [next].
+  void _replaceTimer(RunningTimer? next, DateTime end) {
     final t = _timer;
     final start = t?.segmentStart;
+    final segmentEnd = t == null ? end : _segmentEnd(t, end);
     TimeEntry? entry;
     // Отрезки короче секунды это случайные нажатия.
     if (t != null &&
@@ -332,7 +358,7 @@ class AppStore extends ChangeNotifier {
         sharedWith: _shareTargets(t.skillId),
       );
     }
-    _db.saveEntryAndTimer(entry, next, _now());
+    _db.saveEntryAndTimer(entry, next, _gap, _now());
     if (entry != null) _entries = [..._entries, entry];
     _timer = next;
     _lastSaved = _now();
@@ -353,16 +379,30 @@ class AppStore extends ChangeNotifier {
   void _splitSegmentOf(String? skillId) {
     final t = _timer;
     if (t == null || t.isPaused || t.skillId != skillId) return;
-    final now = _now();
+    final at = _knownUntil();
     _replaceTimer(
       RunningTimer(
         skillId: t.skillId,
-        segmentStart: now,
-        accumulated: t.elapsed(now),
-        lastSeen: now,
+        segmentStart: at,
+        accumulated: t.elapsed(at),
+        lastSeen: at,
       ),
-      now,
+      at,
     );
+  }
+
+  bool _isLongGap(RunningTimer t, DateTime now) =>
+      !t.isPaused && now.difference(t.lastSeen) > gapThreshold;
+
+  /// До какого момента время идущего таймера точно засчитано. Обычно это
+  /// сейчас, но о долгом пропуске ещё предстоит спросить, а переведённым назад
+  /// часам верить нельзя.
+  DateTime _knownUntil() {
+    final t = _timer;
+    final now = _now();
+    return t != null && (_isLongGap(t, now) || now.isBefore(t.lastSeen))
+        ? t.lastSeen
+        : now;
   }
 
   /// Вызывается раз в секунду.
@@ -377,6 +417,20 @@ class AppStore extends ChangeNotifier {
     final t = _timer;
     if (t == null || t.isPaused) return;
     if (_checkGap(now)) return;
+    if (now.isBefore(t.lastSeen)) {
+      // Часы перевели назад: то, что уже прошло, сохраняем, а дальше считаем
+      // по новым.
+      _replaceTimer(
+        RunningTimer(
+          skillId: t.skillId,
+          segmentStart: now,
+          accumulated: t.elapsed(t.lastSeen),
+          lastSeen: now,
+        ),
+        t.lastSeen,
+      );
+      return;
+    }
 
     _timer = RunningTimer(
       skillId: t.skillId,
@@ -392,7 +446,7 @@ class AppStore extends ChangeNotifier {
   /// Запоминает, что таймер ещё идёт. Нужно и перед закрытием окна.
   void saveHeartbeat() {
     if (_timer == null) return;
-    _db.saveTimer(_timer);
+    _db.saveTimer(_timer, _gap);
     _lastSaved = _now();
   }
 
@@ -400,8 +454,7 @@ class AppStore extends ChangeNotifier {
   /// в момент, когда его видели последний раз.
   bool _checkGap(DateTime now) {
     final t = _timer;
-    if (t == null || t.isPaused) return false;
-    if (now.difference(t.lastSeen) <= gapThreshold) return false;
+    if (t == null || !_isLongGap(t, now)) return false;
 
     _gap = TimeGap(skillId: t.skillId, from: t.lastSeen, to: now);
     _replaceTimer(
@@ -426,20 +479,24 @@ class AppStore extends ChangeNotifier {
   }
 
   /// Добавляет время руками. Часы неизвестны, поэтому запись ставится на
-  /// полдень: до 12 часов она не выйдет за границы дня.
-  void addManualTime(String skillId, DateTime day, Duration duration) {
+  /// полдень: до 12 часов она не выйдет за границы дня. Возвращает `false`,
+  /// если навыка больше нет.
+  bool addManualTime(String skillId, DateTime day, Duration duration) {
     assert(duration > Duration.zero && duration <= const Duration(hours: 12));
+    final id = livingId(skillId);
+    if (id == null) return false;
     final start = DateTime(day.year, day.month, day.day, 12);
     _addEntry(
       TimeEntry(
         id: newId(),
-        skillId: skillId,
+        skillId: id,
         start: start,
         end: start.add(duration),
-        sharedWith: _shareTargets(skillId),
+        sharedWith: _shareTargets(id),
         manual: true,
       ),
     );
+    return true;
   }
 
   void deleteEntry(TimeEntry entry) {
@@ -449,7 +506,24 @@ class AppStore extends ChangeNotifier {
   }
 
   /// Возвращает удалённую запись. Прежний уровень заново не празднуем.
-  void restoreEntry(TimeEntry entry) => _addEntry(entry, announce: false);
+  /// Возвращает `false`, если навыка больше нет.
+  bool restoreEntry(TimeEntry entry) {
+    final id = livingId(entry.skillId);
+    if (id == null) return false;
+    _addEntry(
+      id == entry.skillId
+          ? entry
+          : TimeEntry(
+              id: entry.id,
+              skillId: id,
+              start: entry.start,
+              end: entry.end,
+              manual: entry.manual,
+            ),
+      announce: false,
+    );
+    return true;
+  }
 
   void _addEntry(TimeEntry entry, {bool announce = true}) {
     _db.saveEntry(entry, _now());
@@ -460,8 +534,9 @@ class AppStore extends ChangeNotifier {
   // --- Цели ---
 
   /// Ставит цель с сегодняшнего дня. [skillId] `null` это общая цель,
-  /// 0 минут снимает цель.
-  void setGoal(String? skillId, int minutes, GoalKind kind) {
+  /// 0 минут снимает цель. Возвращает `false`, если навыка больше нет.
+  bool setGoal(String? skillId, int minutes, GoalKind kind) {
+    if (skillId != null && skillById(skillId) == null) return false;
     final now = _now();
     if (kind == GoalKind.daily) {
       _db.deleteGoal(skillId, GoalKind.day, _today, now);
@@ -482,6 +557,7 @@ class AppStore extends ChangeNotifier {
       goal,
     ];
     notifyListeners();
+    return true;
   }
 
   /// Действующая цель: разовая на этот день важнее ежедневной.
@@ -670,7 +746,7 @@ class AppStore extends ChangeNotifier {
 
   /// Пересчитывает уровни и сообщает о новых.
   void _updateLevels({bool announce = true, DateTime? at}) {
-    final xp = _xp(null, at: at);
+    final xp = _xp(null, at: at ?? _knownUntil());
     final ups = <LevelUp>[];
     for (final s in _skills) {
       final progress = LevelProgress.of(xp[s.id] ?? Duration.zero);

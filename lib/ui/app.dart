@@ -46,8 +46,12 @@ class _SkillTimerAppState extends State<SkillTimerApp> {
     super.initState();
     final phone = widget.phone;
     // На телефоне программа может работать и без экрана: тогда считать
-    // секунды незачем.
-    if (phone == null) _startClock();
+    // секунды незачем. Но экран мог открыться и раньше, пока читалась база, и
+    // второй раз об этом не сообщат.
+    if (phone == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      _startClock();
+    }
     _lifecycle = AppLifecycleListener(
       onResume: () {
         _startClock();

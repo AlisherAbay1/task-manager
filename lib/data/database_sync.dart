@@ -241,6 +241,13 @@ extension DatabaseSync on AppDatabase {
     return current?['id'] as String?;
   }
 
+  /// Навык, в который влили удалённый [id]. `null`, если его просто удалили.
+  String? mergedInto(String id) {
+    final skills = _skillRows();
+    final skill = skills[id];
+    return skill == null ? null : _mergeTarget(skill, skills);
+  }
+
   /// Переписывает на новый навык то, что другое устройство успело отнести к
   /// влитому в него.
   void _followMerged() {

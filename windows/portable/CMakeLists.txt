@@ -18,7 +18,7 @@ target_compile_definitions(SkillTimer PRIVATE UNICODE _UNICODE NOMINMAX
 set_source_files_properties("portable.rc" PROPERTIES
   INCLUDE_DIRECTORIES "${PAYLOAD_DIR}"
   OBJECT_DEPENDS "${PAYLOAD_DIR}/payload.bin")
-target_link_libraries(SkillTimer PRIVATE cabinet.lib)
+target_link_libraries(SkillTimer PRIVATE cabinet.lib version.lib)
 # The file usually lies in the downloads folder: take system libraries from
 # System32 only and never from there.
 target_link_options(SkillTimer PRIVATE /DEPENDENTLOADFLAG:0x800)

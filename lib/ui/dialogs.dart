@@ -82,6 +82,18 @@ Future<void> confirmDeleteSkill(
   if (confirmed == true) store.deleteSkill(skill);
 }
 
+/// Пока диалог был открыт, навык удалили на другом устройстве. Закрывает
+/// диалог и говорит об этом: молча потерять введённое нельзя.
+void _closeAsGone(BuildContext context, Skill skill) {
+  final messenger = ScaffoldMessenger.of(context);
+  Navigator.pop(context);
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text('Навык «${skill.name}» удалили на другом устройстве.'),
+    ),
+  );
+}
+
 class _SkillDialog extends StatefulWidget {
   const _SkillDialog({required this.store, this.skill, this.parent});
 
@@ -119,17 +131,25 @@ class _SkillDialogState extends State<_SkillDialog> {
   void _save() {
     final name = _name.text.trim();
     if (name.isEmpty) return;
-    final skill = widget.skill;
-    if (skill == null) {
-      widget.store.addSkill(
+    final store = widget.store;
+    if (widget.skill case final skill?) {
+      // Остальное могло измениться, пока диалог был открыт.
+      final current = store.skillById(skill.id);
+      if (current == null) return _closeAsGone(context, skill);
+      store.updateSkill(
+        current.copyWith(name: name, color: _color, icon: _icon),
+      );
+    } else {
+      final parent = widget.parent;
+      final parentId = parent == null ? null : store.livingId(parent.id);
+      if (parent != null && parentId == null) {
+        return _closeAsGone(context, parent);
+      }
+      store.addSkill(
         name: name,
         color: _color,
         icon: _icon,
-        parentId: widget.parent?.id,
-      );
-    } else {
-      widget.store.updateSkill(
-        skill.copyWith(name: name, color: _color, icon: _icon),
+        parentId: parentId,
       );
     }
     Navigator.pop(context);
@@ -361,7 +381,9 @@ class _GoalDialogState extends State<_GoalDialog> {
   late GoalKind _kind = _hasGoal ? _current!.kind : GoalKind.day;
 
   void _save(int minutes) {
-    widget.store.setGoal(widget.skill?.id, minutes, _kind);
+    final skill = widget.skill;
+    final saved = widget.store.setGoal(skill?.id, minutes, _kind);
+    if (!saved && skill != null) return _closeAsGone(context, skill);
     Navigator.pop(context);
   }
 
@@ -492,11 +514,12 @@ class _AddTimeDialogState extends State<_AddTimeDialog> {
       ),
       FilledButton(
         onPressed: () {
-          widget.store.addManualTime(
+          final added = widget.store.addManualTime(
             widget.skill.id,
             _day,
             Duration(minutes: _minutes),
           );
+          if (!added) return _closeAsGone(context, widget.skill);
           Navigator.pop(context);
         },
         child: const Text('Добавить'),
@@ -521,14 +544,16 @@ class _EntriesDialogState extends State<_EntriesDialog> {
   late final List<TimeEntry> _entries = widget.store.entriesOf(widget.skill.id);
   final _deleted = <String>{};
 
-  void _toggle(TimeEntry entry) => setState(() {
-    if (_deleted.remove(entry.id)) {
-      widget.store.restoreEntry(entry);
-    } else {
-      _deleted.add(entry.id);
+  void _toggle(TimeEntry entry) {
+    if (!_deleted.contains(entry.id)) {
       widget.store.deleteEntry(entry);
+      setState(() => _deleted.add(entry.id));
+    } else if (widget.store.restoreEntry(entry)) {
+      setState(() => _deleted.remove(entry.id));
+    } else {
+      _closeAsGone(context, widget.skill);
     }
-  });
+  }
 
   @override
   Widget build(BuildContext context) {
