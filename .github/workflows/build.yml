@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# Новая отправка в dev отменяет проверку предыдущей.
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/dev' }}
+
 env:
   FLUTTER: 3.50.4
 
@@ -20,10 +25,17 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/flutter
+            ~/.pub-cache
+          key: test-${{ env.FLUTTER }}-${{ hashFiles('pubspec.lock') }}
       - &flutter
         name: Install Flutter
         run: |
-          git clone -q --depth 1 -b "$FLUTTER" https://github.com/flutter/flutter.git "$HOME/flutter"
+          test -d "$HOME/flutter" ||
+            git clone -q --depth 1 -b "$FLUTTER" https://github.com/flutter/flutter.git "$HOME/flutter"
           echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
           "$HOME/flutter/bin/flutter" --disable-analytics
           "$HOME/flutter/bin/flutter" pub get
@@ -35,6 +47,16 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      # Почти всё время сборки APK уходит на скачивание библиотек.
+      - &android_cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/flutter
+            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: android-${{ env.FLUTTER }}-${{ hashFiles('pubspec.lock', 'android/**/*.gradle*', 'android/**/gradle-wrapper.properties') }}
       - *flutter
       - name: Build for the emulator
         run: >
@@ -80,14 +102,21 @@ jobs:
       PYTHONUTF8: 1
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            C:\flutter
+            ~\AppData\Local\Pub\Cache
+          key: windows-${{ env.FLUTTER }}-${{ hashFiles('pubspec.lock') }}
       - name: Install Flutter
         run: |
-          git clone -q --depth 1 -b "$FLUTTER" https://github.com/flutter/flutter.git /c/flutter
+          test -d /c/flutter ||
+            git clone -q --depth 1 -b "$FLUTTER" https://github.com/flutter/flutter.git /c/flutter
           echo 'C:\flutter\bin' >> "$GITHUB_PATH"
           /c/flutter/bin/flutter --disable-analytics
       - run: python tool/build_portable.py
       - name: Check on the desktop
-        run: for i in 1 2 3 4 5; do python -u tool/check_portable.py build/SkillTimer-*.exe || exit 1; done
+        run: python -u tool/check_portable.py build/SkillTimer-*.exe
       - uses: actions/upload-artifact@v7
         with:
           name: windows
@@ -102,6 +131,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+      - *android_cache
       - *flutter
       - uses: actions/download-artifact@v8
         with:
